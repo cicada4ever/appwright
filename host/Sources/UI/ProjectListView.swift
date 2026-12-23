@@ -162,6 +162,8 @@ struct EditorEnvironment {
     let gitHubToken: GitHubTokenModel
     /// Imports from a zip or GitHub; one for the app, so an import survives the list view being rebuilt.
     let importModel: ProjectImportModel
+    /// Native command bridge used by the standalone MCP server; never invokes the AI agent.
+    let bridge: AppWrightBridge
 
     /// "27.2 (this iPhone)": the minimum iOS builds target now, and why.
     @MainActor func minimumOSLabel(projectSDK: String) -> String {
@@ -195,6 +197,7 @@ struct EditorEnvironment {
         self.developerTools = developerTools ?? .live()
         projectIcons = ProjectIconLoader(directory: store.directory)
         self.store = store; self.builder = builder; self.session = session; self.documents = documents
+        self.bridge = AppWrightBridge(store: store, builder: builder)
         self.installRoot = installRoot ?? documents
         self.scenario = scenario; self.agentSettings = agentSettings; self.agent = agent
         let agentChats = agentChats ?? agent.makeChatRegistry(store: store, settings: agentSettings)

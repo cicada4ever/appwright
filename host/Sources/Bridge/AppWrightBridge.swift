@@ -1,0 +1,250 @@
+import Foundation
+import Observation
+import Security
+import AgentKit
+import EditRunKit
+
+/// Authenticated command relay between AppWright and the AppWright MCP Worker.
+/// Commands are executed against ProjectStore and ProjectBuilding; no agent/model is involved.
+@MainActor
+@Observable
+final class AppWrightBridge {
+    private(set) var isConnected = false
+    private(set) var lastError: String?
+    private(set) var workerURL: String
+    private(set) var bridgeToken: String
+
+    private let store: ProjectStore
+    private let builder: any ProjectBuilding
+    private var pollTask: Task<Void, Never>?
+    private let session = URLSession(configuration: .ephemeral)
+    private static let keychainService = "studio.blackpaw.appwright.bridge"
+
+    init(store: ProjectStore, builder: any ProjectBuilding) {
+        self.store = store
+        self.builder = builder
+        workerURL = Self.readSecret("worker-url") ?? ""
+        bridgeToken = Self.readSecret("bridge-token") ?? ""
+    }
+
+    func saveConfiguration(workerURL rawURL: String, token: String) {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), url.scheme == "https", url.host != nil else {
+            lastError = "Enter your HTTPS Cloudflare Worker URL."
+            return
+        }
+        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            lastError = "Enter the bridge token."
+            return
+        }
+        workerURL = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        bridgeToken = token
+        Self.writeSecret(workerURL, account: "worker-url")
+        Self.writeSecret(token, account: "bridge-token")
+        lastError = nil
+        start()
+    }
+
+    func disconnect() {
+        pollTask?.cancel()
+        pollTask = nil
+        isConnected = false
+        Self.deleteSecret("worker-url")
+        Self.deleteSecret("bridge-token")
+        workerURL = ""
+        bridgeToken = ""
+    }
+
+    func start() {
+        guard pollTask == nil, !workerURL.isEmpty, !bridgeToken.isEmpty else { return }
+        pollTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                await self.pollOnce()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func pollOnce() async {
+        guard let url = URL(string: workerURL + "/bridge/poll") else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("Bearer \(bridgeToken)", forHTTPHeaderField: "Authorization")
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                isConnected = false
+                lastError = "Worker connection failed."
+                return
+            }
+            isConnected = true
+            lastError = nil
+            let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            guard let command = payload?["command"] as? [String: Any],
+                  let id = command["id"] as? String,
+                  let name = command["name"] as? String,
+                  let args = command["arguments"] as? [String: Any] else { return }
+            let result = await execute(name: name, arguments: args)
+            await sendResult(id: id, result: result)
+        } catch {
+            isConnected = false
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func sendResult(id: String, result: [String: Any]) async {
+        guard let url = URL(string: workerURL + "/bridge/result"),
+              let body = try? JSONSerialization.data(withJSONObject: ["id": id, "result": result]) else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(bridgeToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        do {
+            let (_, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                lastError = "Couldn't return the command result to the Worker."
+                return
+            }
+        } catch { lastError = error.localizedDescription }
+    }
+
+    private func execute(name: String, arguments: [String: Any]) async -> [String: Any] {
+        do {
+            switch name {
+            case "device_status":
+                return ["connected": true, "device": "AppWright", "projects": store.list().projects.count]
+            case "list_projects":
+                return ["projects": store.list().projects.map { ["id": $0.id.uuidString, "name": $0.name, "bundle_id": $0.bundleID, "files": $0.fileOrder] }]
+            case "create_project":
+                let project = try store.create(name: try string("name", arguments))
+                return ["id": project.id.uuidString, "name": project.name, "files": project.fileOrder]
+            case "rename_project":
+                let id = try projectID(arguments)
+                let project = try store.rename(id, to: string("name", arguments))
+                return ["id": project.id.uuidString, "name": project.name]
+            case "delete_project":
+                guard arguments["confirm"] as? Bool == true else { throw BridgeError.confirmationRequired }
+                try store.delete(projectID(arguments))
+                return ["deleted": true]
+            case "list_files":
+                let id = try projectID(arguments)
+                let project = try store.load(id)
+                return ["project": project.name, "files": project.fileOrder,
+                        "assets": store.assetStore(for: id).list().map(\.name)]
+            case "read_file":
+                let id = try projectID(arguments)
+                let path = try safeSourcePath(arguments)
+                let project = try store.load(id)
+                guard project.fileOrder.contains(path) else { throw BridgeError.fileNotFound(path) }
+                return ["path": path, "contents": try store.read(file: path, in: id)]
+            case "write_file":
+                let id = try projectID(arguments)
+                let path = try safeSourcePath(arguments)
+                let contents = try string("contents", arguments)
+                let project = try store.load(id)
+                if project.fileOrder.contains(path) {
+                    try store.write(file: path, contents: contents, in: id)
+                } else {
+                    _ = try store.addFile(id, name: path, contents: contents)
+                }
+                return ["written": path]
+            case "delete_file":
+                guard arguments["confirm"] as? Bool == true else { throw BridgeError.confirmationRequired }
+                let id = try projectID(arguments)
+                let path = try safeSourcePath(arguments)
+                _ = try store.deleteFile(id, name: path)
+                return ["deleted": path]
+            case "set_app_icon":
+                let id = try projectID(arguments)
+                let tintName = try string("tint", arguments)
+                guard let tint = AppTint(rawValue: tintName) else { throw BridgeError.invalidTint }
+                var project = try store.load(id)
+                if let name = arguments["name"] as? String, !name.isEmpty { project = try store.rename(id, to: name) }
+                project = try store.setIcon(id, AppIcon(symbol: string("symbol", arguments), tint: tint))
+                return ["name": project.name, "symbol": project.icon.symbol, "tint": project.icon.tint.rawValue]
+            case "build_project":
+                let project = try store.load(projectID(arguments))
+                let report = await builder.build(project) { _ in }
+                return ["project": project.name, "succeeded": report.succeeded,
+                        "failure": report.failureMessage ?? "",
+                        "diagnostics": report.diagnostics.map { ["file": $0.file ?? "", "line": $0.line, "column": $0.column, "message": $0.message] }]
+            default:
+                throw BridgeError.unknownCommand
+            }
+        } catch {
+            return ["error": error.localizedDescription]
+        }
+    }
+
+    private func projectID(_ args: [String: Any]) throws -> UUID {
+        guard let raw = args["project_id"] as? String, let id = UUID(uuidString: raw) else { throw BridgeError.invalidProjectID }
+        return id
+    }
+
+    private func safeSourcePath(_ args: [String: Any]) throws -> String {
+        let path = try string("path", args)
+        guard !path.contains("/"), !path.contains("\\"),
+              path.hasSuffix(".swift"), !path.hasPrefix("."), !path.contains("..") else {
+            throw BridgeError.invalidPath
+        }
+        return path
+    }
+
+    private func string(_ key: String, _ args: [String: Any]) throws -> String {
+        guard let value = args[key] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw BridgeError.missingArgument(key)
+        }
+        return value
+    }
+
+    private enum BridgeError: LocalizedError {
+        case missingArgument(String), invalidProjectID, invalidPath, fileNotFound(String), invalidTint
+        case confirmationRequired, unknownCommand
+        var errorDescription: String? {
+            switch self {
+            case .missingArgument(let key): "Missing argument: \(key)"
+            case .invalidProjectID: "Invalid project ID."
+            case .invalidPath: "Only plain Swift source file names are supported."
+            case .fileNotFound(let path): "File not found: \(path)"
+            case .invalidTint: "Unsupported tint. Use one of AppWright's named tints."
+            case .confirmationRequired: "Set confirm=true to approve this destructive action."
+            case .unknownCommand: "Unknown command."
+            }
+        }
+    }
+
+    private static func readSecret(_ account: String) -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: keychainService,
+                                    kSecAttrAccount as String: account,
+                                    kSecReturnData as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func writeSecret(_ value: String, account: String) {
+        let key: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                  kSecAttrService as String: keychainService,
+                                  kSecAttrAccount as String: account]
+        let data = Data(value.utf8)
+        let status = SecItemUpdate(key as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = key
+            item[kSecValueData as String] = data
+            SecItemAdd(item as CFDictionary, nil)
+        }
+    }
+
+    private static func deleteSecret(_ account: String) {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: keychainService,
+                       kSecAttrAccount as String: account] as CFDictionary)
+    }
+}

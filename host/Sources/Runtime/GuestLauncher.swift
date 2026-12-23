@@ -244,6 +244,15 @@ final class GuestLauncher {
         }
     }
 
+    /// Captures the running guest for the external AppWright bridge without sending it to the AI chat.
+    func captureRunningScreenshot() async -> Data? {
+        guard canShootScreen, !isCapturingShot, let directory = captureDirectory else { return nil }
+        isCapturingShot = true
+        defer { isCapturingShot = false }
+        guard case .image(let png) = await onDemandShot(for: directory).capture() else { return nil }
+        return png
+    }
+
     func dismissShotError() { shotError = nil }
 
     /// One counter per launch: its numbering must not restart inside a capture folder the guest already answered in.

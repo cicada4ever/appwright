@@ -260,8 +260,8 @@ final class AppWrightBridge {
                 let pixelWidth = image.cgImage?.width ?? Int(image.size.width * image.scale)
                 let pixelHeight = image.cgImage?.height ?? Int(image.size.height * image.scale)
                 let ratio = min(1.0, sqrt(1_150_000.0 / Double(max(pixelWidth * pixelHeight, 1))))
-                let size = CGSize(width: max(1, Int(Double(pixelWidth) * ratio)),
-                                  height: max(1, Int(Double(pixelHeight) * ratio)))
+                let size = CGSize(width: CGFloat(max(1, Int(Double(pixelWidth) * ratio))),
+                                  height: CGFloat(max(1, Int(Double(pixelHeight) * ratio))))
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 1
                 let renderer = UIGraphicsImageRenderer(size: size, format: format)

@@ -63,6 +63,7 @@ struct AppRootView: View {
         #endif
         .onChange(of: env.router.request) { _, request in route(request) }
         .task {
+            env.bridge.start()
             offerLaunchSheets()
             if let id = env.scenario?.openProjectID { path = [.project(id)] }
             startBackgroundChatDemo()

@@ -119,6 +119,10 @@ final class AppWrightBridge {
     private func execute(name: String, arguments: [String: Any]) async -> [String: Any] {
         let updatesProject = ["rename_project", "delete_project", "write_file", "delete_file", "set_app_icon",
                               "write_asset", "delete_asset", "replace_project_files"].contains(name)
+        let updatesProjects = ["create_project", "rename_project", "delete_project", "set_app_icon"].contains(name)
+        if updatesProjects {
+            NotificationCenter.default.post(name: .appWrightBridgeProjectsChanged, object: nil)
+        }
         if updatesProject, let id = arguments["project_id"] as? String {
             NotificationCenter.default.post(name: .appWrightBridgeProjectWillChange, object: id)
         }
@@ -329,6 +333,7 @@ final class AppWrightBridge {
 
 
 extension Notification.Name {
+    static let appWrightBridgeProjectsChanged = Notification.Name("AppWrightBridgeProjectsChanged")
     static let appWrightBridgeProjectWillChange = Notification.Name("AppWrightBridgeProjectWillChange")
     static let appWrightBridgeProjectChanged = Notification.Name("AppWrightBridgeProjectChanged")
 }

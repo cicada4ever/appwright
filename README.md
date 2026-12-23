@@ -105,21 +105,7 @@ A project can keep its own `Info.plist` and `AppIcon.png` next to its Swift file
 
 Share Source zips carry both files. Importing an Xcode project from GitHub or a zip brings the app target's `Info.plist` and app icon, and the import report lists what was left out.
 
-## AI agent
-
-The agent edits your project, builds it, reads the compiler errors and tries again. It is optional and off until you add a key.
-
-- **Bring your own key.** You pay the provider directly. Providers:
-  - Anthropic
-  - OpenAI
-  - DeepSeek
-  - OpenRouter
-  - A custom server you run, such as Ollama, LM Studio, vLLM or LiteLLM
-- **Keys stay in the Keychain** of this iPhone, readable only while it is unlocked. A key is sent only to its provider's host.
-- Add keys in Settings, or from the prompt the first time you start the agent.
-- The agent can read web pages. It can search the web if you add your own [Brave Search](https://brave.com/search/api/) key.
-- Your prompts and project code go to the provider you pick, under that provider's terms. See the [privacy policy](PRIVACY.md).
-
+ 
 ## Building from source
 
 [CONTRIBUTING.md](CONTRIBUTING.md) is the quick way: `scripts/fetch-deps.sh` downloads the prebuilt compiler, and you build the app with Xcode 27.2 and XcodeGen.
@@ -142,8 +128,6 @@ More notes are in `docs/`: [specs](docs/specs/), [sideload source](docs/sideload
 I'd love to see what you make with Appwright: a tiny utility, a game, something weird. Post a screenshot or a video and tag me on [Mastodon](https://coleman.social/@evan) (@evan@coleman.social) or [Bluesky](https://bsky.app/profile/edc.me) (@edc.me).
 
 ## License
-
-Appwright is licensed under the [GNU Affero General Public License v3.0](LICENSE). It embeds the [LiveContainer](https://github.com/LiveContainer/LiveContainer) runtime, which is AGPL-3.0, so the combined app is AGPL-3.0-only. The corresponding source for every release is this repository.
 
 Third-party components keep their own licences: AgentKit (Apache-2.0), LiveContainer, zsign, litehook, OpenSSL, Runestone, SwiftSoup, swift-syntax, tree-sitter, cmark-gfm, and the Swift and LLVM projects. They are listed in [NOTICE](NOTICE), with their licence texts in `third-party-licenses/` and `vendor/LiveContainer/LICENSES/`.
 

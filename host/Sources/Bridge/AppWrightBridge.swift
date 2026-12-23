@@ -37,6 +37,8 @@ final class AppWrightBridge {
             lastError = "Enter the bridge token."
             return
         }
+        pollTask?.cancel()
+        pollTask = nil
         workerURL = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         bridgeToken = token
         Self.writeSecret(workerURL, account: "worker-url")
@@ -135,6 +137,57 @@ final class AppWrightBridge {
                 let project = try store.load(id)
                 return ["project": project.name, "files": project.fileOrder,
                         "assets": store.assetStore(for: id).list().map(\.name)]
+            case "list_assets":
+                let id = try projectID(arguments)
+                return ["assets": store.assetStore(for: id).list().map { ["path": $0.name, "bytes": $0.bytes, "kind": String(describing: $0.kind)] }]
+            case "read_asset":
+                let id = try projectID(arguments)
+                let path = try string("path", arguments)
+                let data = try store.assetStore(for: id).read(name: path, limit: 1_048_576)
+                return ["path": path, "base64": data.base64EncodedString()]
+            case "write_asset":
+                let id = try projectID(arguments)
+                let path = try string("path", arguments)
+                guard let encoded = arguments["base64"] as? String,
+                      let data = Data(base64Encoded: encoded), data.count <= 1_048_576 else {
+                    throw BridgeError.invalidAssetData
+                }
+                try store.assetStore(for: id).write(name: path, data: data)
+                return ["written": path, "bytes": data.count]
+            case "delete_asset":
+                guard arguments["confirm"] as? Bool == true else { throw BridgeError.confirmationRequired }
+                let id = try projectID(arguments)
+                let path = try string("path", arguments)
+                try store.assetStore(for: id).delete(name: path)
+                return ["deleted": path]
+            case "export_project":
+                let id = try projectID(arguments)
+                let project = try store.load(id)
+                let files = try project.fileOrder.map { ["path": $0, "contents": try store.read(file: $0, in: id)] }
+                return ["id": project.id.uuidString, "name": project.name, "bundle_id": project.bundleID, "files": files]
+            case "replace_project_files":
+                guard arguments["confirm"] as? Bool == true else { throw BridgeError.confirmationRequired }
+                let id = try projectID(arguments)
+                guard let incoming = arguments["files"] as? [[String: Any]], !incoming.isEmpty, incoming.count <= 100 else {
+                    throw BridgeError.invalidFileSet
+                }
+                var validated: [(String, String)] = []
+                var seen = Set<String>()
+                for item in incoming {
+                    let path = try safeSourcePath(["path": item["path"] ?? ""])
+                    guard let contents = item["contents"] as? String, seen.insert(path.lowercased()).inserted else {
+                        throw BridgeError.invalidFileSet
+                    }
+                    validated.append((path, contents))
+                }
+                let existing = try store.load(id).fileOrder
+                for path in existing where !seen.contains(path.lowercased()) { _ = try store.deleteFile(id, name: path) }
+                for (path, contents) in validated {
+                    let current = try store.load(id).fileOrder
+                    if current.contains(path) { try store.write(file: path, contents: contents, in: id) }
+                    else { _ = try store.addFile(id, name: path, contents: contents) }
+                }
+                return ["updated": validated.count, "deleted": existing.count - validated.filter { existing.contains($0.0) }.count]
             case "read_file":
                 let id = try projectID(arguments)
                 let path = try safeSourcePath(arguments)
@@ -203,7 +256,7 @@ final class AppWrightBridge {
 
     private enum BridgeError: LocalizedError {
         case missingArgument(String), invalidProjectID, invalidPath, fileNotFound(String), invalidTint
-        case confirmationRequired, unknownCommand
+        case confirmationRequired, unknownCommand, invalidAssetData, invalidFileSet
         var errorDescription: String? {
             return switch self {
             case .missingArgument(let key): "Missing argument: \(key)"
@@ -213,6 +266,8 @@ final class AppWrightBridge {
             case .invalidTint: "Unsupported tint. Use one of AppWright's named tints."
             case .confirmationRequired: "Set confirm=true to approve this destructive action."
             case .unknownCommand: "Unknown command."
+            case .invalidAssetData: "Asset data must be valid base64 and no larger than 1 MB."
+            case .invalidFileSet: "The source file set is invalid or exceeds 100 files."
             }
         }
     }

@@ -289,6 +289,7 @@ struct ProjectListView: View {
         .task { runAgentDemo() }
         .task { if env.scenario?.opensTemplatePicker == true { isShowingNewProject = true } }
         .onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(for: .appWrightBridgeProjectsChanged)) { _ in reload() }
         .sheet(isPresented: $isShowingAgentSettings) { SettingsSheet(env: env) }
         .sheet(isPresented: $isShowingAddKey) { AddAPIKeySheet(settings: env.agentSettings) }
         .task { if env.scenario?.opensAddAPIKey == true { isShowingAddKey = true } }

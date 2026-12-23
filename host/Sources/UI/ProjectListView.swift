@@ -201,7 +201,8 @@ struct EditorEnvironment {
         self.scenario = scenario; self.agentSettings = agentSettings; self.agent = agent
         let agentChats = agentChats ?? agent.makeChatRegistry(store: store, settings: agentSettings)
         self.agentChats = agentChats
-        self.bridge = AppWrightBridge(store: store, builder: builder, agentChats: agentChats)
+        self.bridge = AppWrightBridge(store: store, builder: builder, agentChats: agentChats,
+                                          launcher: (builder as? ProjectBuildModel)?.launcher)
         self.importModel = Self.makeImportModel(store: store, token: self.gitHubToken, packages: agent.packages,
                                                 agentChats: agentChats, demo: scenario?.importDemo)
     }

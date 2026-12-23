@@ -117,14 +117,20 @@ final class AppWrightBridge {
     }
 
     private func execute(name: String, arguments: [String: Any]) async -> [String: Any] {
+        let updatesProject = ["rename_project", "delete_project", "write_file", "delete_file", "set_app_icon",
+                              "write_asset", "delete_asset", "replace_project_files"].contains(name)
+        if updatesProject, let id = arguments["project_id"] as? String {
+            NotificationCenter.default.post(name: .appWrightBridgeProjectWillChange, object: id)
+        }
         defer {
-            let updatesProject = ["rename_project", "delete_project", "write_file", "delete_file", "set_app_icon",
-                                  "write_asset", "delete_asset", "replace_project_files"].contains(name)
             if updatesProject, let id = arguments["project_id"] as? String {
                 NotificationCenter.default.post(name: .appWrightBridgeProjectChanged, object: id)
             }
         }
         do {
+            if updatesProject, let id = try? projectID(arguments), agentChats.isRunning(projectID: id) {
+                throw BridgeError.projectBusy
+            }
             switch name {
             case "device_status":
                 return ["connected": true, "device": "AppWright", "projects": store.list().projects.count]
@@ -323,5 +329,6 @@ final class AppWrightBridge {
 
 
 extension Notification.Name {
+    static let appWrightBridgeProjectWillChange = Notification.Name("AppWrightBridgeProjectWillChange")
     static let appWrightBridgeProjectChanged = Notification.Name("AppWrightBridgeProjectChanged")
 }

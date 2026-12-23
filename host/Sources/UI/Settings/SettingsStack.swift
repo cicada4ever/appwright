@@ -12,6 +12,7 @@ enum SettingsDestination: Hashable {
     case signingRuntime
     /// The GitHub token for importing private repos; offered where the app has a real environment.
     case gitHub
+    case appwrightBridge
     case iosSDK
     /// One SDK version's screen, pushed from the list.
     case iosSDKVersion(String)
@@ -73,6 +74,8 @@ struct SettingsStack: View {
             SigningRuntimeView(snapshot: signing, onImportStore: runtime.beginImport, onImportFile: runtime.importFile)
         case .gitHub:
             if let developer { KeyScreen(spec: .gitHub, backing: GitHubTokenBacking(developer.gitHubToken)) }
+        case .appwrightBridge:
+            if let developer { AppWrightBridgeSettingsView(bridge: developer.bridge) }
         case .iosSDK: IOSSDKView()
         case .iosSDKVersion(let version): SDKVersionView(version: version)
         case .acknowledgements: AcknowledgementsView()

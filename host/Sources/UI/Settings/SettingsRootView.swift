@@ -22,6 +22,7 @@ struct SettingsRootView: View {
             providersSection
             toolsSection
             importSection
+            bridgeSection
             deviceSection
             aboutSection
         }
@@ -108,6 +109,19 @@ struct SettingsRootView: View {
                 Text("Import")
             } footer: {
                 Text("A token is needed only to import private repos.")
+            }
+        }
+    }
+
+    @ViewBuilder private var bridgeSection: some View {
+        if let developer {
+            Section {
+                NavigationLink(value: SettingsDestination.appwrightBridge) {
+                    SettingsRow(icon: .custom, title: "AppWright Bridge",
+                                status: RowStatus(text: developer.bridge.isConnected ? String(localized: "Connected") : String(localized: "Not Connected")))
+                }
+            } footer: {
+                Text("Connect AppWright to your private MCP Worker. The bridge runs project commands directly, without the AI agent.")
             }
         }
     }

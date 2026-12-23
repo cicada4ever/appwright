@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Security
+import UIKit
 import AgentKit
 import EditRunKit
 
@@ -17,14 +18,16 @@ final class AppWrightBridge {
     private let store: ProjectStore
     private let builder: any ProjectBuilding
     private let agentChats: AgentChatRegistry
+    private let launcher: GuestLauncher?
     private var pollTask: Task<Void, Never>?
     private let session = URLSession(configuration: .ephemeral)
     private static let keychainService = "studio.blackpaw.appwright.bridge"
 
-    init(store: ProjectStore, builder: any ProjectBuilding, agentChats: AgentChatRegistry) {
+    init(store: ProjectStore, builder: any ProjectBuilding, agentChats: AgentChatRegistry, launcher: GuestLauncher?) {
         self.store = store
         self.builder = builder
         self.agentChats = agentChats
+        self.launcher = launcher
         workerURL = Self.readSecret("worker-url") ?? ""
         bridgeToken = Self.readSecret("bridge-token") ?? ""
     }
@@ -245,6 +248,21 @@ final class AppWrightBridge {
                 if let name = arguments["name"] as? String, !name.isEmpty { project = try store.rename(id, to: name) }
                 project = try store.setIcon(id, AppIcon(symbol: string("symbol", arguments), tint: tint))
                 return ["name": project.name, "symbol": project.icon.symbol, "tint": project.icon.tint.rawValue]
+            case "capture_screenshot":
+                guard let launcher, let raw = await launcher.captureRunningScreenshot(),
+                      let image = UIImage(data: raw) else { throw BridgeError.screenshotUnavailable }
+                let pixelWidth = image.cgImage?.width ?? Int(image.size.width * image.scale)
+                let pixelHeight = image.cgImage?.height ?? Int(image.size.height * image.scale)
+                let ratio = min(1.0, sqrt(1_150_000.0 / Double(max(pixelWidth * pixelHeight, 1))))
+                let size = CGSize(width: max(1, Int(Double(pixelWidth) * ratio)),
+                                  height: max(1, Int(Double(pixelHeight) * ratio)))
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let renderer = UIGraphicsImageRenderer(size: size, format: format)
+                let jpeg = renderer.jpegData(withCompressionQuality: 0.72) { _ in
+                    image.draw(in: CGRect(origin: .zero, size: size))
+                }
+                return ["mime_type": "image/jpeg", "base64": jpeg.base64EncodedString()]
             case "build_project":
                 let project = try store.load(projectID(arguments))
                 let report = await builder.build(project) { _ in }
@@ -282,7 +300,7 @@ final class AppWrightBridge {
 
     private enum BridgeError: LocalizedError {
         case missingArgument(String), invalidProjectID, invalidPath, fileNotFound(String), invalidTint
-        case confirmationRequired, unknownCommand, invalidAssetData, invalidFileSet, projectBusy
+        case confirmationRequired, unknownCommand, invalidAssetData, invalidFileSet, projectBusy, screenshotUnavailable
         var errorDescription: String? {
             return switch self {
             case .missingArgument(let key): "Missing argument: \(key)"
@@ -295,6 +313,7 @@ final class AppWrightBridge {
             case .invalidAssetData: "Asset data must be valid base64 and no larger than 1 MB."
             case .invalidFileSet: "The source file set is invalid or exceeds 100 files."
             case .projectBusy: "This project has an active AI-agent request. Stop it in AppWright before deleting or replacing its files."
+            case .screenshotUnavailable: "No running AppWright guest is available to capture."
             }
         }
     }

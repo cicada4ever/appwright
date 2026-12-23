@@ -205,7 +205,7 @@ final class AppWrightBridge {
         case missingArgument(String), invalidProjectID, invalidPath, fileNotFound(String), invalidTint
         case confirmationRequired, unknownCommand
         var errorDescription: String? {
-            switch self {
+            return switch self {
             case .missingArgument(let key): "Missing argument: \(key)"
             case .invalidProjectID: "Invalid project ID."
             case .invalidPath: "Only plain Swift source file names are supported."

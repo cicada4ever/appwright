@@ -103,6 +103,10 @@ struct ProjectView: View {
                 Text(model.errorMessage ?? "")  // l10n: ProjectEditorModel
             }
             .onChange(of: scenePhase) { _, phase in if phase != .active { model.flush() } }
+            .onReceive(NotificationCenter.default.publisher(for: .appWrightBridgeProjectWillChange)) { notification in
+                guard notification.object as? String == model.project.id.uuidString else { return }
+                model.flush()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .appWrightBridgeProjectChanged)) { notification in
                 guard notification.object as? String == model.project.id.uuidString else { return }
                 model.reload()

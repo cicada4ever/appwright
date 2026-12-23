@@ -208,19 +208,30 @@ final class AppWrightBridge {
                 }
                 var validated: [(String, String)] = []
                 var seen = Set<String>()
+                var totalBytes = 0
                 for item in incoming {
                     let path = try safeSourcePath(["path": item["path"] ?? ""])
+                    try ProjectStore.validateFileName(path, existing: [], reserved: store.reservedFileNames)
                     guard let contents = item["contents"] as? String, seen.insert(path.lowercased()).inserted else {
                         throw BridgeError.invalidFileSet
                     }
+                    totalBytes += contents.utf8.count
+                    guard totalBytes <= 1_000_000 else { throw BridgeError.invalidFileSet }
                     validated.append((path, contents))
                 }
                 let existing = try store.load(id).fileOrder
                 for path in existing where !seen.contains(path.lowercased()) { _ = try store.deleteFile(id, name: path) }
                 for (path, contents) in validated {
-                    let current = try store.load(id).fileOrder
-                    if current.contains(path) { try store.write(file: path, contents: contents, in: id) }
-                    else { _ = try store.addFile(id, name: path, contents: contents) }
+                    var current = try store.load(id).fileOrder
+                    if let oldName = current.first(where: { $0.caseInsensitiveCompare(path) == .orderedSame }) {
+                        if oldName != path {
+                            _ = try store.renameFile(id, from: oldName, to: path)
+                            current = try store.load(id).fileOrder
+                        }
+                        try store.write(file: path, contents: contents, in: id)
+                    } else {
+                        _ = try store.addFile(id, name: path, contents: contents)
+                    }
                 }
                 return ["updated": validated.count, "deleted": existing.count - validated.filter { existing.contains($0.0) }.count]
             case "read_file":

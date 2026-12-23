@@ -120,15 +120,15 @@ final class AppWrightBridge {
         let updatesProject = ["rename_project", "delete_project", "write_file", "delete_file", "set_app_icon",
                               "write_asset", "delete_asset", "replace_project_files"].contains(name)
         let updatesProjects = ["create_project", "rename_project", "delete_project", "set_app_icon"].contains(name)
-        if updatesProjects {
-            NotificationCenter.default.post(name: .appWrightBridgeProjectsChanged, object: nil)
-        }
         if updatesProject, let id = arguments["project_id"] as? String {
             NotificationCenter.default.post(name: .appWrightBridgeProjectWillChange, object: id)
         }
         defer {
             if updatesProject, let id = arguments["project_id"] as? String {
                 NotificationCenter.default.post(name: .appWrightBridgeProjectChanged, object: id)
+            }
+            if updatesProjects {
+                NotificationCenter.default.post(name: .appWrightBridgeProjectsChanged, object: nil)
             }
         }
         do {

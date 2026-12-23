@@ -192,7 +192,13 @@ final class AppWrightBridge {
             case "export_project":
                 let id = try projectID(arguments)
                 let project = try store.load(id)
-                let files = try project.fileOrder.map { ["path": $0, "contents": try store.read(file: $0, in: id)] }
+                var totalBytes = 0
+                let files = try project.fileOrder.map { path -> [String: String] in
+                    let contents = try store.read(file: path, in: id)
+                    totalBytes += contents.utf8.count
+                    guard totalBytes <= 1_000_000 else { throw BridgeError.invalidFileSet }
+                    return ["path": path, "contents": contents]
+                }
                 return ["id": project.id.uuidString, "name": project.name, "bundle_id": project.bundleID, "files": files]
             case "replace_project_files":
                 guard arguments["confirm"] as? Bool == true else { throw BridgeError.confirmationRequired }

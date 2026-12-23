@@ -197,11 +197,11 @@ struct EditorEnvironment {
         self.developerTools = developerTools ?? .live()
         projectIcons = ProjectIconLoader(directory: store.directory)
         self.store = store; self.builder = builder; self.session = session; self.documents = documents
-        self.bridge = AppWrightBridge(store: store, builder: builder)
         self.installRoot = installRoot ?? documents
         self.scenario = scenario; self.agentSettings = agentSettings; self.agent = agent
         let agentChats = agentChats ?? agent.makeChatRegistry(store: store, settings: agentSettings)
         self.agentChats = agentChats
+        self.bridge = AppWrightBridge(store: store, builder: builder, agentChats: agentChats)
         self.importModel = Self.makeImportModel(store: store, token: self.gitHubToken, packages: agent.packages,
                                                 agentChats: agentChats, demo: scenario?.importDemo)
     }

@@ -5,7 +5,7 @@ import UIKit
 import AgentKit
 import EditRunKit
 
-/// Authenticated command relay between AppWright and the AppWright MCP Worker.
+/// Command relay between AppWright and the AppWright MCP Worker.
 /// Commands are executed against ProjectStore and ProjectBuilding; no agent/model is involved.
 @MainActor
 @Observable
@@ -13,7 +13,6 @@ final class AppWrightBridge {
     private(set) var isConnected = false
     private(set) var lastError: String?
     private(set) var workerURL: String
-    private(set) var bridgeToken: String
 
     private let store: ProjectStore
     private let builder: any ProjectBuilding
@@ -29,25 +28,18 @@ final class AppWrightBridge {
         self.agentChats = agentChats
         self.launcher = launcher
         workerURL = Self.readSecret("worker-url") ?? ""
-        bridgeToken = Self.readSecret("bridge-token") ?? ""
     }
 
-    func saveConfiguration(workerURL rawURL: String, token: String) {
+    func saveConfiguration(workerURL rawURL: String) {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), url.scheme == "https", url.host != nil else {
             lastError = "Enter your HTTPS Cloudflare Worker URL."
             return
         }
-        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            lastError = "Enter the bridge token."
-            return
-        }
         pollTask?.cancel()
         pollTask = nil
         workerURL = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        bridgeToken = token
         Self.writeSecret(workerURL, account: "worker-url")
-        Self.writeSecret(token, account: "bridge-token")
         lastError = nil
         start()
     }
@@ -57,13 +49,11 @@ final class AppWrightBridge {
         pollTask = nil
         isConnected = false
         Self.deleteSecret("worker-url")
-        Self.deleteSecret("bridge-token")
         workerURL = ""
-        bridgeToken = ""
     }
 
     func start() {
-        guard pollTask == nil, !workerURL.isEmpty, !bridgeToken.isEmpty else { return }
+        guard pollTask == nil, !workerURL.isEmpty else { return }
         pollTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
@@ -78,7 +68,6 @@ final class AppWrightBridge {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
-        request.setValue("Bearer \(bridgeToken)", forHTTPHeaderField: "Authorization")
         do {
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {

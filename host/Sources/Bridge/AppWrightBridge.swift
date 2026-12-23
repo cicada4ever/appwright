@@ -16,13 +16,15 @@ final class AppWrightBridge {
 
     private let store: ProjectStore
     private let builder: any ProjectBuilding
+    private let agentChats: AgentChatRegistry
     private var pollTask: Task<Void, Never>?
     private let session = URLSession(configuration: .ephemeral)
     private static let keychainService = "studio.blackpaw.appwright.bridge"
 
-    init(store: ProjectStore, builder: any ProjectBuilding) {
+    init(store: ProjectStore, builder: any ProjectBuilding, agentChats: AgentChatRegistry) {
         self.store = store
         self.builder = builder
+        self.agentChats = agentChats
         workerURL = Self.readSecret("worker-url") ?? ""
         bridgeToken = Self.readSecret("bridge-token") ?? ""
     }
@@ -115,6 +117,13 @@ final class AppWrightBridge {
     }
 
     private func execute(name: String, arguments: [String: Any]) async -> [String: Any] {
+        defer {
+            let updatesProject = ["rename_project", "delete_project", "write_file", "delete_file", "set_app_icon",
+                                  "write_asset", "delete_asset", "replace_project_files"].contains(name)
+            if updatesProject, let id = arguments["project_id"] as? String {
+                NotificationCenter.default.post(name: .appWrightBridgeProjectChanged, object: id)
+            }
+        }
         do {
             switch name {
             case "device_status":
@@ -130,7 +139,14 @@ final class AppWrightBridge {
                 return ["id": project.id.uuidString, "name": project.name]
             case "delete_project":
                 guard arguments["confirm"] as? Bool == true else { throw BridgeError.confirmationRequired }
-                try store.delete(projectID(arguments))
+                let id = try projectID(arguments)
+                guard !agentChats.isRunning(projectID: id) else { throw BridgeError.projectBusy }
+                if let model = builder as? ProjectBuildModel {
+                    try await ProjectDeletion.delete(projectID: id, store: store, launcher: model.launcher)
+                } else {
+                    try store.delete(id)
+                }
+                agentChats.discard(projectID: id)
                 return ["deleted": true]
             case "list_files":
                 let id = try projectID(arguments)
@@ -256,7 +272,7 @@ final class AppWrightBridge {
 
     private enum BridgeError: LocalizedError {
         case missingArgument(String), invalidProjectID, invalidPath, fileNotFound(String), invalidTint
-        case confirmationRequired, unknownCommand, invalidAssetData, invalidFileSet
+        case confirmationRequired, unknownCommand, invalidAssetData, invalidFileSet, projectBusy
         var errorDescription: String? {
             return switch self {
             case .missingArgument(let key): "Missing argument: \(key)"
@@ -268,6 +284,7 @@ final class AppWrightBridge {
             case .unknownCommand: "Unknown command."
             case .invalidAssetData: "Asset data must be valid base64 and no larger than 1 MB."
             case .invalidFileSet: "The source file set is invalid or exceeds 100 files."
+            case .projectBusy: "This project has an active AI-agent request. Stop it in AppWright before deleting or replacing its files."
             }
         }
     }
@@ -302,4 +319,9 @@ final class AppWrightBridge {
                        kSecAttrService as String: keychainService,
                        kSecAttrAccount as String: account] as CFDictionary)
     }
+}
+
+
+extension Notification.Name {
+    static let appWrightBridgeProjectChanged = Notification.Name("AppWrightBridgeProjectChanged")
 }

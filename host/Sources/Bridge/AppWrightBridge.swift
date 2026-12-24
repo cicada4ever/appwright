@@ -85,7 +85,7 @@ final class AppWrightBridge {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
-        request.setValue("Bearer \\(bridgeToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bridgeToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data("{}".utf8)
         do {

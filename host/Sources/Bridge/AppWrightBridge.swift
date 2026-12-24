@@ -13,6 +13,7 @@ final class AppWrightBridge {
     private(set) var isConnected = false
     private(set) var lastError: String?
     private(set) var workerURL: String
+    private(set) var bridgeToken: String
 
     private let store: ProjectStore
     private let builder: any ProjectBuilding
@@ -28,18 +29,26 @@ final class AppWrightBridge {
         self.agentChats = agentChats
         self.launcher = launcher
         workerURL = Self.readSecret("worker-url") ?? ""
+        bridgeToken = Self.readSecret("bridge-token") ?? ""
     }
 
-    func saveConfiguration(workerURL rawURL: String) {
+    func saveConfiguration(workerURL rawURL: String, token rawToken: String) {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), url.scheme == "https", url.host != nil else {
             lastError = "Enter your HTTPS Cloudflare Worker URL."
+            return
+        }
+        guard token.count >= 32 else {
+            lastError = "Enter the full bridge token (at least 32 characters)."
             return
         }
         pollTask?.cancel()
         pollTask = nil
         workerURL = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        bridgeToken = token
         Self.writeSecret(workerURL, account: "worker-url")
+        Self.writeSecret(bridgeToken, account: "bridge-token")
         lastError = nil
         start()
     }
@@ -49,11 +58,14 @@ final class AppWrightBridge {
         pollTask = nil
         isConnected = false
         Self.deleteSecret("worker-url")
+        Self.deleteSecret("bridge-token")
         workerURL = ""
+        bridgeToken = ""
+        lastError = nil
     }
 
     func start() {
-        guard pollTask == nil, !workerURL.isEmpty else { return }
+        guard pollTask == nil, !workerURL.isEmpty, !bridgeToken.isEmpty else { return }
         pollTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
@@ -64,10 +76,18 @@ final class AppWrightBridge {
     }
 
     private func pollOnce() async {
+        guard !bridgeToken.isEmpty else {
+            isConnected = false
+            lastError = "Configure the bridge token in Settings."
+            return
+        }
         guard let url = URL(string: workerURL + "/bridge/poll") else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
+        request.setValue("Bearer \(bridgeToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
         do {
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
